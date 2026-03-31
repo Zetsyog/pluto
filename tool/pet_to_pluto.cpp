@@ -85,7 +85,7 @@ static void compute_deps_pet(struct pet_scop *pscop, PlutoProg *prog,
   isl_union_map *trans_dep_waw = NULL;
 
   if (!options->silent) {
-    printf("[pluto] compute_deps (isl%s)\n",
+    printf("[pluto] compute_deps (pet/isl%s)\n",
            options->lastwriter ? " with lastwriter" : "");
   }
 

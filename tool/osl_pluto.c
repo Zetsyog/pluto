@@ -43,6 +43,52 @@
 #include "isl/val.h"
 
 /*
+ * Checks if a row in an OSL relation has local dimensions
+ */
+static int osl_relation_row_has_local_dim(osl_relation_p relation, int row) {
+  for (size_t j = 0; j < relation->nb_local_dims; j++) {
+    if (!osl_int_zero(relation->precision,
+                      relation->m[row][relation->nb_output_dims +
+                                       relation->nb_input_dims + j])) {
+      return 1;
+    }
+  }
+  return 0;
+}
+
+/*
+ * Remove all inequalities rows from an OSL relation.
+ */
+static void osl_relation_remove_inequalities(osl_relation_p relation) {
+  for (int i = 0; i < relation->nb_rows; i++) {
+    // if row is an inequality, remove it as the converter cannot handle
+    // inequalities
+    if (osl_int_one(relation->precision, relation->m[i][0])) {
+      osl_relation_remove_row(relation, i);
+      i--;
+    }
+  }
+}
+
+/*
+ * Remove all inequalities from a list of OSL relations.
+ */
+static void osl_relation_list_remove_inequalities(osl_relation_list_p list) {
+  for (osl_relation_list_p tmp = list; tmp; tmp = tmp->next) {
+    osl_relation_remove_inequalities(tmp->elt);
+  }
+}
+
+/*
+ * Sanitizes the access relations in a list by removing inequality constraints.
+ */
+static void sanitize_stmt_access_relation(osl_relation_list_p list) {
+  // remove inequalities from the access relations as the converter cannot
+  // handle inequalities is this ok??
+  osl_relation_list_remove_inequalities(list);
+}
+
+/*
  * Converts a [A c] pluto transformations to a [eq -I A c] osl scattering
  */
 static osl_relation_p pluto_trans_to_osl_scattering(PlutoMatrix *mat,
@@ -551,14 +597,9 @@ static PlutoMatrix *osl_access_relation_to_pluto_matrix(osl_relation_p smat,
   if (smat == NULL)
     return NULL;
 
-  if (smat->nb_local_dims) {
-    fprintf(stderr, "Cannot handle Local Dimensions in a relation.\n");
-    exit(1);
-  }
-
   int nrows =
       smat->nb_rows == 1 ? smat->nb_rows : smat->nb_rows - 1; // skp id line
-  int ncols = smat->nb_columns - smat->nb_output_dims - 1;    //-1: skip 1st col
+  int ncols = smat->nb_input_dims + smat->nb_parameters + 1;
   mat = pluto_matrix_alloc(nrows, ncols, context);
 
   // Special case for scalars.
@@ -570,9 +611,18 @@ static PlutoMatrix *osl_access_relation_to_pluto_matrix(osl_relation_p smat,
     // fill in the rest of the information
     for (i = 1; i < smat->nb_rows; i++) {
       int row = osl_relation_get_row_id_for_nth_dimension(smat, i + 1);
-      for (j = smat->nb_output_dims + 1; j < smat->nb_columns; j++) {
-        mat->val[i - 1][j - (smat->nb_output_dims + 1)] =
-            osl_int_get_si(smat->precision, smat->m[row][j]);
+      if (osl_relation_row_has_local_dim(smat, row)) {
+        pluto_matrix_zero_row(mat, i - 1);
+      } else {
+        for (j = 0; j < smat->nb_input_dims + smat->nb_parameters + 1; j++) {
+          int offset =
+              1 + smat->nb_output_dims;   // skip eq/neq column and output dims
+          if (j >= smat->nb_input_dims) { // skip local dims
+            offset += smat->nb_local_dims;
+          }
+          mat->val[i - 1][j] =
+              osl_int_get_si(smat->precision, smat->m[row][j + offset]);
+        }
       }
     }
   }
@@ -832,6 +882,9 @@ static Stmt **osl_to_pluto_stmts(const osl_scop_p scop, PlutoContext *context) {
     /* Read/write accesses */
     osl_relation_list_p wlist = osl_access_list_filter_write(scop_stmt->access);
     osl_relation_list_p rlist = osl_access_list_filter_read(scop_stmt->access);
+
+    sanitize_stmt_access_relation(wlist);
+    sanitize_stmt_access_relation(rlist);
 
     osl_relation_list_p rlist_t, wlist_t;
     rlist_t = rlist;
@@ -1197,7 +1250,7 @@ static void compute_deps_osl(osl_scop_p scop, PlutoProg *prog,
   osl_strings_p scop_params = NULL;
 
   if (!options->silent) {
-    printf("[pluto] compute_deps (isl%s)\n",
+    printf("[pluto] compute_deps (osl/isl%s)\n",
            options->lastwriter ? " with lastwriter" : "");
   }
 
@@ -1277,6 +1330,10 @@ static void compute_deps_osl(osl_scop_p scop, PlutoProg *prog,
       osl_relation_list_p rlist = osl_access_list_filter_read(stmt->access);
       osl_relation_list_p wlist = osl_access_list_filter_write(stmt->access);
 
+      // sanitize read and write access lists to remove inequality constraints
+      sanitize_stmt_access_relation(rlist);
+      sanitize_stmt_access_relation(wlist);
+
       osl_arrays_p arrays =
           (osl_arrays_p)osl_generic_lookup(scop->extension, OSL_URI_ARRAYS);
       if (arrays) {
@@ -1309,7 +1366,10 @@ static void compute_deps_osl(osl_scop_p scop, PlutoProg *prog,
       racc_num = 0;
       wacc_num = 0;
 
-      osl_relation_list_p access = stmt->access;
+      osl_relation_list_p sanitized_access = osl_relation_list_clone(stmt->access);
+      sanitize_stmt_access_relation(sanitized_access);
+
+      osl_relation_list_p access = sanitized_access;
       for (; access; access = access->next) {
         isl_map *read_pos;
         isl_map *write_pos;
@@ -1393,6 +1453,7 @@ static void compute_deps_osl(osl_scop_p scop, PlutoProg *prog,
           wacc_num++;
         }
       }
+      osl_relation_list_free(sanitized_access);
     }
   }
 
