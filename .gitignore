@@ -126,8 +126,15 @@ getversion.sh
 missing
 test_libpluto
 pluto-*.tar.gz
+unit_tests
+# Temporary files written by pluto.
+.outfilename
+.regtile
+.srcfilename
 
 # nix & env
 .envrc
 shell.nix
 .direnv/
+result
+result-*
