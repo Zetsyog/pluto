@@ -749,6 +749,16 @@ bool pluto_options_validate(PlutoOptions *options) {
     return false;
   }
 
+  if (options->find_tile_sizes && options->tile_sizes != NULL) {
+    printf("[pluto] WARNING: --tile-sizes is ignored with "
+           "--determine-tile-size\n");
+  }
+
+  if (options->l2_tile_size_ratios != NULL && !options->second_level_tile) {
+    printf("[pluto] WARNING: --l2-tile-ratios has no effect without "
+           "--second-level-tile\n");
+  }
+
   if (options->diamondtile == 1 && options->tile == 0) {
     options->diamondtile = 0;
   }
