@@ -6,7 +6,6 @@
     # in-tree, so the flake's own source must include them.
     self.submodules = true;
     nixpkgs.url = "github:nixos/nixpkgs/nixos-unstable";
-    nixpkgs-llvm.url = "github:NixOS/nixpkgs/nixos-25.05";
     flake-utils.url = "github:numtide/flake-utils";
   };
 
@@ -14,7 +13,6 @@
     {
       self,
       nixpkgs,
-      nixpkgs-llvm,
       flake-utils,
       ...
     }:
@@ -22,19 +20,32 @@
       system:
       let
         pkgs = nixpkgs.legacyPackages.${system};
-        pkgs-llvm = nixpkgs-llvm.legacyPackages.${system};
-        llvm = pkgs-llvm.llvmPackages_15;
+        llvm = pkgs.llvmPackages;
 
         # pet looks for compiler headers in
         # `llvm-config --prefix`/lib/clang/<version>/include, which doesn't exist
         # in nixpkgs' split LLVM outputs. Build such a prefix, and an
         # llvm-config that reports it.
+        # isl's clang detection (used by isl's interface and by pet) also runs
+        # `$prefix/bin/clang` to get the resource directory and to check that
+        # it finds libc headers, so provide a clang there that reports this
+        # prefix's resource directory.
         petClangPrefix = pkgs.runCommand "pet-clang-prefix" { } ''
-          dir=$out/lib/clang/${llvm.libclang.version}/include
-          mkdir -p $dir
-          cp -rs ${llvm.clang}/resource-root/include/. $dir/
-          chmod -R u+w $dir
-          cp -s ${llvm.openmp.dev}/include/*.h $dir/
+          resdir=$out/lib/clang/${llvm.libclang.version}
+          mkdir -p $resdir/include
+          cp -rs ${llvm.clang}/resource-root/include/. $resdir/include/
+          chmod -R u+w $resdir/include
+          cp -s ${llvm.openmp.dev}/include/*.h $resdir/include/
+          mkdir -p $out/bin
+          cat > $out/bin/clang <<EOF
+          #!${pkgs.runtimeShell}
+          if [ "\$*" = -print-resource-dir ]; then
+            echo $resdir
+          else
+            exec ${llvm.clang}/bin/clang "\$@"
+          fi
+          EOF
+          chmod +x $out/bin/clang
         '';
         petLlvmConfig = pkgs.writeShellScript "llvm-config" ''
           if [ "$*" = --prefix ]; then
@@ -83,6 +94,9 @@
             ];
 
             LLVM_CONFIG = "${petLlvmConfig}";
+            # isl's extract_interface parses isl's headers with libclang
+            # during the build (see C_INCLUDE_PATH in the dev shell).
+            C_INCLUDE_PATH = libcInclude;
 
             postPatch = ''
               patchShebangs .

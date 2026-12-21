@@ -375,6 +375,14 @@ configureopts="--with-gmp=system \
 --with-gmp-prefix=$GMP_PREFIX \
 --with-gmp-exec-prefix=$GMP_PREFIX \
 --prefix=$prefix"
+dnl pet uses isl's isl-interface/clang_wrap.h, whose config.h is only
+dnl generated when isl's interface/ subdirectory is configured with clang.
+configureopts="$configureopts --with-clang=system"
+if test x$external_clang = xtrue; then
+configureopts="$configureopts \
+--with-clang-prefix=$CLANG_PREFIX \
+--with-clang-exec-prefix=$CLANG_PREFIX"
+fi
 (mkdir -p isl
  cd isl/
  $REL_SRCDIR_PREFIX/isl/configure ${configureopts} ${archopts}
